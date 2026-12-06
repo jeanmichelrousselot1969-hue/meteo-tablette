@@ -211,6 +211,7 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid 
 .card .cb button{min-height:36px!important;padding:0 10px!important;font-size:13px!important}
 .pubbar .status{flex:1 1 220px;font-size:14px;color:var(--mute)}
 .pubbar .status.saved{color:#2b8a3e;font-weight:600}
+.dropmsg{background:#fff3bf;color:#5c3c00;border:2px solid #f08c00;border-radius:12px;padding:12px 14px;font-size:16px;font-weight:600;margin:8px 0}
 .sheet .sub{font-size:14px;color:var(--mute);margin:4px 0}
 .sheet .ok{color:#2b8a3e;font-weight:600}.sheet .bad{color:#c92a2a;font-weight:600}
 @media(max-width:600px){.thumb{grid-template-columns:1fr}.thumb img{width:100%}.sheet{padding:18px}}
@@ -299,6 +300,7 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid 
         <div class="dayview" id="dayview" hidden>
           <div class="detail-head"><b id="dayTitle"></b><button type="button" id="dayClose">Fermer ce jour</button></div>
           <p class="hint" id="dayHelp">Chaque case correspond à un moment de la journée. Cliquez sur <b>+ Ajouter</b> dans la case voulue. S'il y a plusieurs photos dans une case, elles passent au hasard. Tout s'enregistre automatiquement.</p>
+          <div class="dropmsg" id="dropMsg" role="alert" hidden></div>
           <div id="slots"></div>
           <div class="thumbs" id="thumbs"></div>
           <div hidden>
@@ -856,7 +858,36 @@ $('slots').addEventListener('input',e=>{
 });
 $('slots').addEventListener('dragover',e=>{const sl=e.target.closest('.slot');if(!sl)return;e.preventDefault();document.querySelectorAll('.slot.over').forEach(x=>x.classList.remove('over'));sl.classList.add('over')});
 $('slots').addEventListener('dragleave',e=>{const sl=e.target.closest('.slot');if(sl&&!sl.contains(e.relatedTarget))sl.classList.remove('over')});
-$('slots').addEventListener('drop',e=>{const sl=e.target.closest('.slot');if(!sl)return;e.preventDefault();sl.classList.remove('over');addSlot=sl.dataset.slot;addFiles([...e.dataTransfer.files])});
+// Photo glissée : un fichier de l'ordinateur, ou une image glissée depuis une page web (Facebook, etc.)
+let dropT=null;
+function dropMsg(t){const el=$('dropMsg');el.textContent=t;el.hidden=!t;clearTimeout(dropT);if(t){el.scrollIntoView({behavior:'smooth',block:'nearest'});dropT=setTimeout(()=>{el.hidden=true},25000)}}
+async function droppedFiles(dt){
+  const files=[...dt.files].filter(f=>/^image\//.test(f.type)||/\.(jpe?g|png|webp|gif|bmp)$/i.test(f.name));
+  if(files.length)return files;
+  let url=(dt.getData('text/uri-list')||'').split(/\r?\n/).find(l=>l&&l[0]!=='#')||'';
+  const html=dt.getData('text/html')||'';
+  const m=/<img[^>]+src=["']([^"']+)["']/i.exec(html);
+  if(m)url=m[1].replace(/&amp;/g,'&');
+  if(!url)url=(dt.getData('text/plain')||'').trim();
+  if(!/^(https?:|data:image\/)/i.test(url))return [];
+  try{
+    const res=await fetch(url);if(!res.ok)throw 0;
+    const blob=await res.blob();if(!/^image\//.test(blob.type))throw 0;
+    const name=(url.split('?')[0].split('/').pop()||'photo').replace(/[^\w.-]/g,'_').slice(0,80)||'photo';
+    return [new File([blob],/\.\w{3,4}$/.test(name)?name:name+'.jpg',{type:blob.type})];
+  }catch(e){return null}
+}
+$('slots').addEventListener('drop',async e=>{
+  const sl=e.target.closest('.slot');if(!sl)return;e.preventDefault();sl.classList.remove('over');addSlot=sl.dataset.slot;
+  dropMsg('');setStatus('Récupération de la photo…');
+  const f=await droppedFiles(e.dataTransfer);
+  if(f&&f.length){addFiles(f);return}
+  dropMsg(f===null?"Ce site ne laisse pas prendre la photo directement. Faites d'abord un clic droit sur la photo → « Enregistrer l'image sous… » sur votre ordinateur, puis glissez le fichier dans la case.":"Ce n'est pas une photo. Glissez une photo (fichier JPEG ou PNG) dans la case.");
+});
+// Ne jamais quitter l'application si une photo est lâchée à côté d'une case
+document.addEventListener('dragover',e=>{if(!e.target.closest('.slot,#drop'))e.preventDefault()});
+document.addEventListener('drop',e=>{if(e.target.closest('.slot,#drop'))return;e.preventDefault();
+  if($('panel').classList.contains('open'))dropMsg(view?'Lâchez la photo dans une des cases : Toute la journée, Matin, Après-midi, Soir ou Nuit.':'Choisissez d\'abord un jour dans le calendrier, puis lâchez la photo dans une des cases.')});
 let tileObs=null;
 function drawGrid(){
   for(const p of [...picked])if(!store.photos.includes(p))picked.delete(p);
