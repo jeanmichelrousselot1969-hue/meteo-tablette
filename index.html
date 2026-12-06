@@ -30,6 +30,8 @@ body{margin:0;font:16px/1.4 Archivo,system-ui,sans-serif;overflow:hidden;backgro
 .layer .bg{display:none;filter:blur(26px) brightness(.65);transform:scale(1.15)}
 .layer.whole .bg{display:block}
 .layer.whole .fg{object-fit:contain}
+.layer .vid{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#000;display:none}
+.layer.isvid .vid{display:block}.layer.isvid img{display:none}
 .motion .layer.on .fg{animation:kb var(--kbdur,300s) linear forwards}
 @keyframes kb{from{transform:scale(1)}to{transform:scale(1.08)}}
 .slides:after{content:"";position:absolute;inset:0;background:linear-gradient(180deg,rgba(0,0,0,.5),rgba(0,0,0,0) 28%,rgba(0,0,0,0) 42%,rgba(0,0,0,.72))}
@@ -204,6 +206,8 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid 
 .cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px;margin-top:8px}
 .cards:empty{display:none}
 .card{background:var(--card);border:1px solid var(--line);border-radius:12px;overflow:hidden;display:flex;flex-direction:column}
+.card video{width:100%;aspect-ratio:3/2;object-fit:contain;background:#111;display:block}
+.card{position:relative}.vtag{position:absolute;top:6px;left:6px;background:#1971c2;color:#fff;font-size:12px;font-weight:700;border-radius:6px;padding:2px 7px}
 .card img{width:100%;aspect-ratio:3/2;object-fit:contain;background:#111;display:block}
 .card .cf{padding:8px;display:flex;flex-direction:column;gap:6px}
 .card select,.card input[type=text]{width:100%;font:inherit;font-size:15px;min-height:40px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink);padding:0 8px}
@@ -220,7 +224,7 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid 
 </head>
 <body>
 <div class="screen" id="screen">
-  <div class="slides" id="slides"><div class="layer" id="imgA"><img class="bg" alt=""><img class="fg" alt=""></div><div class="layer" id="imgB"><img class="bg" alt=""><img class="fg" alt=""></div></div>
+  <div class="slides" id="slides"><div class="layer" id="imgA"><img class="bg" alt=""><img class="fg" alt=""><video class="vid" muted playsinline preload="auto"></video></div><div class="layer" id="imgB"><img class="bg" alt=""><img class="fg" alt=""><video class="vid" muted playsinline preload="auto"></video></div></div>
   <div class="toast" id="msg" role="status"></div>
   <div class="top">
     <div class="left">
@@ -299,14 +303,14 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid 
 
         <div class="dayview" id="dayview" hidden>
           <div class="detail-head"><b id="dayTitle"></b><button type="button" id="dayClose">Fermer ce jour</button></div>
-          <p class="hint" id="dayHelp">Chaque case correspond à un moment de la journée. Cliquez sur <b>+ Ajouter</b> dans la case voulue. S'il y a plusieurs photos dans une case, elles passent au hasard. Tout s'enregistre automatiquement.</p>
+          <p class="hint" id="dayHelp">Chaque case correspond à un moment de la journée. Cliquez sur <b>+ Ajouter</b> dans la case voulue, ou glissez-y vos <b>photos ou vidéos</b> (vidéos sans son, 40 Mo maximum). S'il y a plusieurs photos dans une case, elles passent au hasard. Tout s'enregistre automatiquement.</p>
           <div class="dropmsg" id="dropMsg" role="alert" hidden></div>
           <div id="slots"></div>
           <div class="thumbs" id="thumbs"></div>
           <div hidden>
           
           <label class="drop" id="drop">
-            <input type="file" id="fileIn" accept="image/*" multiple>
+            <input type="file" id="fileIn" accept="image/*,video/*" multiple>
             <b id="dropTitle">Ajouter des photos pour ce jour</b>
             <span>Choisir des photos, ou les glisser ici depuis votre ordinateur</span>
           </label>
@@ -561,7 +565,9 @@ async function openManifest(obj){
 /* ================= Photos ================= */
 let store={speed:300,photos:[],reminders:[]};
 let removed=[],dirty=false,timer=null,front='imgA',previewDay='',previewPart='',shownKey='',slideTok=0,syncPauseUntil=0,pendingPass=null;
-const okFile=f=>/^photos\/[\w.-]+\.(jpe?g|png|webp|bin)$/i.test(f||'');
+const okFile=f=>/^photos\/[\w.-]+\.(jpe?g|png|webp|bin|mp4|m4v|mov|webm)$/i.test(f||'');
+const isVid=p=>p&&p.kind==='video';
+const MAX_VIDEO_MB=40;
 const PARTS=[['matin','Matin','6 h à 12 h'],['apresmidi','Après-midi','12 h à 17 h'],['soir','Soir','17 h à 21 h'],['nuit','Nuit','21 h à 6 h le lendemain']];
 const PART_KEYS=PARTS.map(x=>x[0]);
 function partOf(h){return h>=6&&h<12?'matin':h>=12&&h<17?'apresmidi':h>=17&&h<21?'soir':'nuit'}
@@ -574,7 +580,8 @@ function clean(m){
     photos:ph.filter(p=>p&&okFile(p.file)).map(p=>({file:p.file,sha:String(p.sha||''),name:String(p.name||''),enc:!!p.enc,
       from:okDate(p.from)?p.from:'',to:okDate(p.to)?p.to:'',yearly:p.yearly!==false,msg:String(p.msg||'').slice(0,80),
       parts:Array.isArray(p.parts)?p.parts.filter(k=>PART_KEYS.includes(k)):[],
-      fit:['auto','fill','whole'].includes(p.fit)?p.fit:'auto',taken:okDate(p.taken)?p.taken:''})),
+      fit:['auto','fill','whole'].includes(p.fit)?p.fit:'auto',taken:okDate(p.taken)?p.taken:'',
+      kind:p.kind==='video'?'video':'photo',mime:/^video\/[\w.+-]+$/.test(p.mime||'')?p.mime:'',size:+p.size||0})),
     reminders:rs.filter(x=>x&&x.text).map(x=>({text:String(x.text).slice(0,40),date:okDate(x.date)?x.date:'',freq:FREQ.some(f=>f[0]===x.freq)?x.freq:'week'}))};
 }
 const blobCache=new Map();
@@ -588,7 +595,7 @@ async function srcFor(p){
   if(!lock.key)return '';
   const res=await fetch(url);if(!res.ok)return '';
   const raw=await decBytes(lock.key,new Uint8Array(await res.arrayBuffer()));
-  const u=URL.createObjectURL(new Blob([raw],{type:'image/jpeg'}));blobCache.set(p.file,u);return u;
+  const u=URL.createObjectURL(new Blob([raw],{type:isVid(p)?(p.mime||'video/mp4'):'image/jpeg'}));blobCache.set(p.file,u);return u;
 }
 // La journée des photos va de 6 h à 6 h : entre minuit et 6 h, on montre encore la nuit de la veille
 function photoDay(){return isoOf(new Date(Date.now()-6*3600*1000))}
@@ -622,12 +629,27 @@ async function showSlide(){
   const {list}=listFor(todayIso());
   document.documentElement.classList.toggle('has-photos',list.length>0);
   const tok=++slideTok;
-  if(!list.length){$('imgA').classList.remove('on');$('imgB').classList.remove('on');setBanner('');return}
+  if(!list.length){$('imgA').classList.remove('on');$('imgB').classList.remove('on');stopVideos();setBanner('');return}
   const p=nextPhoto(list);lastShown=p;
   let src='';try{src=await srcFor(p)}catch(e){}
   if(tok!==slideTok)return;
   if(!src){if(list.length>1)setTimeout(showSlide,1500);return}
-  const back=front==='imgA'?'imgB':'imgA',layer=$(back),fg=layer.querySelector('.fg'),bg=layer.querySelector('.bg');
+  const back=front==='imgA'?'imgB':'imgA',layer=$(back),fg=layer.querySelector('.fg'),bg=layer.querySelector('.bg'),vid=layer.querySelector('.vid');
+  const reveal=()=>{layer.classList.add('on');const old=$(front);old.classList.remove('on');const ov=old.querySelector('.vid');setTimeout(()=>{if(!old.classList.contains('on')){ov.pause()}},1600);front=back;setBanner(p.msg)};
+  if(isVid(p)){
+    // Vidéo : sans son, jouée une fois, puis on passe à la suite
+    clearInterval(timer);
+    layer.classList.add('isvid');layer.classList.remove('whole');
+    vid.muted=true;vid.loop=false;
+    vid.oncanplay=()=>{vid.oncanplay=null;if(tok!==slideTok)return;reveal();const pr=vid.play();if(pr&&pr.catch)pr.catch(()=>{})};
+    vid.onended=()=>{if(tok!==slideTok)return;
+      if(listFor(todayIso()).list.length>1){showSlide();restartTimer()}
+      else{clearInterval(timer);timer=setInterval(()=>{vid.currentTime=0;vid.play().catch(()=>{})},store.speed*1000)}};
+    vid.onerror=()=>{if(tok!==slideTok)return;restartTimer();if(list.length>1)setTimeout(showSlide,1500)};
+    vid.src=src;vid.load();
+    return;
+  }
+  layer.classList.remove('isvid');
   fg.onload=()=>{
     if(tok!==slideTok)return;
     const portrait=fg.naturalHeight>fg.naturalWidth*1.05;
@@ -635,11 +657,13 @@ async function showSlide(){
     layer.classList.toggle('whole',whole);if(whole)bg.src=src;
     layer.style.setProperty('--kbdur',(store.speed+5)+'s');
     fg.style.animation='none';void fg.offsetWidth;fg.style.animation='';
-    layer.classList.add('on');$(front).classList.remove('on');front=back;setBanner(p.msg);
+    reveal();
   };
   fg.onerror=()=>{if(list.length>1)setTimeout(showSlide,1500)};
   fg.src=src;
 }
+function stopVideos(){document.querySelectorAll('.layer .vid').forEach(v=>{try{v.pause()}catch(e){}})}
+function restartTimer(){clearInterval(timer);if(listFor(todayIso()).list.length>1)timer=setInterval(showSlide,store.speed*1000)}
 function setBanner(t){$('banner').textContent=t||'';$('banner').hidden=!t}
 function startShow(){
   clearInterval(timer);bag=[];showSlide();
@@ -687,6 +711,12 @@ async function gh(path,opt){
   if(res.status===404&&opt.allow404)return null;
   if(!res.ok){const e=new Error('GitHub '+res.status);e.status=res.status;throw e}
   return res.json();
+}
+async function ghRaw(path){
+  const res=await fetch(`https://api.github.com/repos/${encodeURIComponent(cfg.owner)}/${encodeURIComponent(cfg.repo)}/contents/${path}`,{cache:'no-store',
+    headers:{Authorization:'Bearer '+cfg.token,Accept:'application/vnd.github.raw','X-GitHub-Api-Version':'2022-11-28'}});
+  if(!res.ok){const e=new Error('GitHub '+res.status);e.status=res.status;throw e}
+  return new Uint8Array(await res.arrayBuffer());
 }
 function ghError(e){
   if(e&&e.status===401)return "Code d'accès refusé ou expiré. Cliquez sur « Changer de code d'accès ».";
@@ -759,17 +789,32 @@ function exifDate(buf){
   }catch(e){}
   return '';
 }
+function videoPlayable(f){return new Promise(ok=>{
+  const v=document.createElement('video'),u=URL.createObjectURL(f);let done=false;
+  const end=r=>{if(done)return;done=true;clearTimeout(t);v.removeAttribute('src');v.load();URL.revokeObjectURL(u);ok(r)};
+  const t=setTimeout(()=>end(false),10000);
+  v.muted=true;v.preload='auto';v.onloadeddata=()=>end(v.videoWidth>0);v.onerror=()=>end(false);v.src=u;})}
 async function addFiles(files){
-  const bad=[];let n=0;
-  $('pinfo').textContent='Préparation des photos…';
+  const bad=[];let n=0,nv=0;
+  setStatus('Préparation…');
   for(const f of files){
-    if(!/^image\//.test(f.type)&&!/\.(jpe?g|png|webp|gif|bmp)$/i.test(f.name)){bad.push(f.name);continue}
+    const slotParts=addSlot&&addSlot!=='all'?[addSlot]:[],from=view&&view.type==='day'?view.iso:'';
+    if(/^video\//.test(f.type)||/\.(mp4|m4v|mov|webm)$/i.test(f.name)){
+      const mb=f.size/1048576;
+      if(mb>MAX_VIDEO_MB){bad.push(f.name+' : vidéo trop lourde ('+Math.round(mb)+' Mo, maximum '+MAX_VIDEO_MB+' Mo). Raccourcissez-la ou réduisez sa qualité.');continue}
+      setStatus('Vérification de la vidéo « '+f.name+' »…');
+      if(!(await videoPlayable(f))){bad.push(f.name+' : format de vidéo non lisible. Utilisez une vidéo MP4 (sur iPhone : Réglages → Appareil photo → Formats → « Le plus compatible »).');continue}
+      store.photos.push({kind:'video',vblob:f,local:URL.createObjectURL(f),mime:/^video\//.test(f.type)?f.type:'video/mp4',size:f.size,name:f.name,from,to:'',yearly:true,parts:slotParts,msg:'',fit:'auto',taken:''});n++;nv++;continue;
+    }
+    if(!/^image\//.test(f.type)&&!/\.(jpe?g|png|webp|gif|bmp)$/i.test(f.name)){bad.push(f.name+' : ce n\'est ni une photo ni une vidéo.');continue}
     try{let taken='';try{taken=exifDate(await f.arrayBuffer())}catch(e){}
-      store.photos.push({src:await resize(f),name:f.name,from:view&&view.type==='day'?view.iso:'',to:'',yearly:true,parts:addSlot&&addSlot!=='all'?[addSlot]:[],msg:'',fit:'auto',taken});n++}catch(e){bad.push(f.name)}
+      store.photos.push({src:await resize(f),name:f.name,from,to:'',yearly:true,parts:slotParts,msg:'',fit:'auto',taken});n++}
+    catch(e){bad.push(f.name+' : photo non lisible (le format HEIC des iPhone n\'est pas pris en charge, convertissez-la en JPEG).')}
   }
   if(n)markDirty();
   drawThumbs();startShow();
-  $('pinfo').textContent=(n?n+' photo(s) ajoutée(s), enregistrement automatique dans quelques secondes. ':'')+(bad.length?'Non lisible(s) : '+bad.join(', ')+' (format HEIC non pris en charge, convertissez en JPEG).':'');
+  if(n)setStatus(n+' élément(s) ajouté(s)'+(nv?' dont '+nv+' vidéo(s)':'')+', enregistrement automatique dans quelques secondes.');
+  if(bad.length)dropMsg('Pas ajouté — '+bad.join(' — '));
 }
 function dateText(p){
   if(!okDate(p.from))return 'Sans date — photo par défaut';
@@ -832,14 +877,14 @@ function drawSlots(){
     return `<div class="slot" data-slot="${k}"><div class="slot-h"><b>${n}</b><span class="hint">${h}</span>
       <span class="hint">${ph.length?ph.length+' photo'+(ph.length>1?'s, au hasard':''):'aucune photo'}</span>
       <button type="button" class="primary add" data-add="${k}">+ Ajouter</button></div>
-      <div class="cards">${ph.map(p=>{const i=store.photos.indexOf(p);return `<div class="card" data-i="${i}"><img alt="${esc(p.name||'Photo')}">
+      <div class="cards">${ph.map(p=>{const i=store.photos.indexOf(p);return `<div class="card${isVid(p)?' vcard':''}" data-i="${i}">${isVid(p)?`<video muted playsinline preload="metadata" title="${esc(p.name||'Vidéo')}"></video><span class="vtag">Vidéo</span>`:`<img alt="${esc(p.name||'Photo')}">`}
         <div class="cf">
           <label class="hint">Moment <select data-move aria-label="Moment">${SLOTS.map(([k2,n2])=>`<option value="${k2}" ${k2===k?'selected':''}>${n2}</option>`).join('')}</select></label>
           <input type="text" data-cmsg maxlength="80" placeholder="Message (facultatif)" value="${esc(p.msg||'')}" aria-label="Message">
           <div class="cb"><button type="button" data-rm2>Retirer</button><button type="button" data-more>Plus de réglages</button></div>
         </div></div>`}).join('')}</div></div>`;
   }).join('');
-  box.querySelectorAll('.card').forEach(el=>{const p=store.photos[+el.dataset.i];if(p)srcFor(p).then(u=>{if(u)el.querySelector('img').src=u}).catch(()=>{})});
+  box.querySelectorAll('.card').forEach(el=>{const p=store.photos[+el.dataset.i];if(p)srcFor(p).then(u=>{if(!u)return;const m=el.querySelector('img,video');m.src=u;if(m.tagName==='VIDEO'){m.addEventListener('loadeddata',()=>{try{m.currentTime=Math.min(1,m.duration/3||0)}catch(e){}},{once:true})}}).catch(()=>{})});
 }
 $('slots').addEventListener('click',e=>{
   const ad=e.target.closest('[data-add]');if(ad){addSlot=ad.dataset.add;$('fileIn').click();return}
@@ -862,7 +907,7 @@ $('slots').addEventListener('dragleave',e=>{const sl=e.target.closest('.slot');i
 let dropT=null;
 function dropMsg(t){const el=$('dropMsg');el.textContent=t;el.hidden=!t;clearTimeout(dropT);if(t){el.scrollIntoView({behavior:'smooth',block:'nearest'});dropT=setTimeout(()=>{el.hidden=true},25000)}}
 async function droppedFiles(dt){
-  const files=[...dt.files].filter(f=>/^image\//.test(f.type)||/\.(jpe?g|png|webp|gif|bmp)$/i.test(f.name));
+  const files=[...dt.files].filter(f=>/^(image|video)\//.test(f.type)||/\.(jpe?g|png|webp|gif|bmp|mp4|m4v|mov|webm)$/i.test(f.name));
   if(files.length)return files;
   let url=(dt.getData('text/uri-list')||'').split(/\r?\n/).find(l=>l&&l[0]!=='#')||'';
   const html=dt.getData('text/html')||'';
@@ -872,7 +917,7 @@ async function droppedFiles(dt){
   if(!/^(https?:|data:image\/)/i.test(url))return [];
   try{
     const res=await fetch(url);if(!res.ok)throw 0;
-    const blob=await res.blob();if(!/^image\//.test(blob.type))throw 0;
+    const blob=await res.blob();if(!/^(image|video)\//.test(blob.type))throw 0;
     const name=(url.split('?')[0].split('/').pop()||'photo').replace(/[^\w.-]/g,'_').slice(0,80)||'photo';
     return [new File([blob],/\.\w{3,4}$/.test(name)?name:name+'.jpg',{type:blob.type})];
   }catch(e){return null}
@@ -895,7 +940,8 @@ function drawGrid(){
   const list=filtered(),vis=list.slice(0,shown),g=$('grid');
   const nDef=store.photos.filter(p=>!okDate(p.from)).length;
   $('defBtn').textContent='Photos par défaut ('+nDef+')';
-  $('fCount').textContent=store.photos.length?store.photos.length+' photo(s) en tout':'Aucune photo pour l\'instant';
+  const nv=store.photos.filter(isVid).length,mb=store.photos.reduce((t,p)=>t+(p.size||(isVid(p)?20e6:3e5)),0)/1048576;
+  $('fCount').textContent=store.photos.length?(store.photos.length-nv)+' photo(s)'+(nv?' et '+nv+' vidéo(s)':'')+' — espace utilisé : environ '+Math.round(mb)+' Mo sur 1 000 Mo':'Aucune photo pour l\'instant';
   $('dayCount').textContent=view?(list.length?list.length+' photo(s)':''):'';
   $('selAll').hidden=list.length<2;
   g.innerHTML=vis.length?vis.map(p=>{const i=store.photos.indexOf(p);return `<div class="tile${picked.has(p)?' picked':''}${p===openP?' open':''}" data-i="${i}" tabindex="0" role="button" aria-label="Régler la photo ${esc(p.name||'')}">
@@ -931,7 +977,7 @@ function drawDetail(){
         <div class="fields"><label>Cadrage <select data-k="fit"><option value="auto" ${p.fit!=='fill'&&p.fit!=='whole'?'selected':''}>Automatique</option><option value="fill" ${p.fit==='fill'?'selected':''}>Remplir l'écran</option><option value="whole" ${p.fit==='whole'?'selected':''}>Photo entière</option></select></label></div>
         <div class="fields"><label class="wide">Message <input type="text" data-k="msg" maxlength="80" placeholder="Facultatif — ex. : Bonne fête Julie !" value="${esc(p.msg||'')}"></label></div>
       </div></div>`;
-  srcFor(p).then(u=>{if(u&&openP===p)t.querySelector('.thumb img').src=u}).catch(()=>{});
+  srcFor(p).then(u=>{if(!u||openP!==p)return;const im=t.querySelector('.thumb img');if(isVid(p)){const v=document.createElement('video');v.src=u;v.controls=true;v.muted=true;v.style.cssText='width:220px;max-width:100%;border-radius:8px;background:#000';im.replaceWith(v)}else im.src=u}).catch(()=>{});
 }
 function openPhoto(p,scroll){openP=p;$('grid').querySelectorAll('.tile').forEach(el=>el.classList.toggle('open',store.photos[+el.dataset.i]===p));drawDetail();
   if(scroll)$('thumbs').scrollIntoView({behavior:'smooth',block:'nearest'})}
@@ -1100,25 +1146,26 @@ $('publish').addEventListener('click',async()=>{
     let tSalt=null,tKey=null;
     if(target){tSalt=(changing||!lock.salt)?b64e(crypto.getRandomValues(new Uint8Array(16))):lock.salt;tKey=await keyFor(target,tSalt)}
     const id=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,6);
-    async function put(raw){
-      let data=raw,ext='.jpg';
+    async function put(raw,p){
+      let data=raw,ext=isVid(p)?(/\.(mp4|m4v|mov|webm)$/i.exec(p.name||'')||['.mp4'])[0].toLowerCase():'.jpg';
       if(tKey){data=await encBytes(tKey,raw);ext='.bin'}
-      const name='photos/p-'+id()+ext;
-      const res=await gh(name,{method:'PUT',body:{message:"Ajout d'une photo",content:b64e(data)}});
-      return{file:name,sha:res.content.sha,enc:!!tKey};
+      const name='photos/'+(isVid(p)?'v-':'p-')+id()+ext;
+      const res=await gh(name,{method:'PUT',body:{message:isVid(p)?"Ajout d'une vidéo":"Ajout d'une photo",content:b64e(data)}});
+      return{file:name,sha:res.content.sha,enc:!!tKey,size:raw.length};
     }
-    const todo=store.photos.filter(p=>p.src||(changing&&p.file));let i=0;
+    const todo=store.photos.filter(p=>p.src||p.vblob||(changing&&p.file));let i=0;
     for(const p of todo){
-      i++;say(`Envoi de la photo ${i} sur ${todo.length}…`);
+      i++;say(isVid(p)?`Envoi de la vidéo « ${p.name} » (${i} sur ${todo.length})… cela peut prendre une minute.`:`Envoi de la photo ${i} sur ${todo.length}…`);
       let raw;
       if(p.src)raw=b64d(p.src.split(',')[1]);
-      else{const f=await gh(p.file);raw=b64d(f.content);if(p.enc)raw=await decBytes(old.key,raw);removed.push({file:p.file,sha:p.sha})}
-      const local=p.src||('data:image/jpeg;base64,'+b64e(raw));
-      Object.assign(p,await put(raw));p.local=local;delete p.src;
+      else if(p.vblob)raw=new Uint8Array(await p.vblob.arrayBuffer());
+      else{raw=await ghRaw(p.file);if(p.enc)raw=await decBytes(old.key,raw);removed.push({file:p.file,sha:p.sha})}
+      const local=p.src||p.local||(isVid(p)?URL.createObjectURL(new Blob([raw],{type:p.mime||'video/mp4'})):'data:image/jpeg;base64,'+b64e(raw));
+      Object.assign(p,await put(raw,p));p.local=local;delete p.src;delete p.vblob;
     }
     say('Enregistrement des réglages…');
     const out={speed:store.speed,reminders:store.reminders.filter(x=>x.text&&okDate(x.date)),
-      photos:store.photos.filter(p=>p.file).map(p=>({file:p.file,sha:p.sha,name:p.name,enc:!!p.enc,from:p.from||'',to:p.to||'',yearly:p.yearly!==false,parts:p.parts||[],msg:p.msg||'',fit:p.fit||'auto',taken:p.taken||''}))};
+      photos:store.photos.filter(p=>p.file).map(p=>({file:p.file,sha:p.sha,name:p.name,enc:!!p.enc,from:p.from||'',to:p.to||'',yearly:p.yearly!==false,parts:p.parts||[],msg:p.msg||'',fit:p.fit||'auto',taken:p.taken||'',kind:isVid(p)?'video':'photo',mime:p.mime||'',size:p.size||0}))};
     let text=JSON.stringify(out,null,1);
     if(tKey)text=JSON.stringify({locked:{salt:tSalt,data:b64e(await encBytes(tKey,TE.encode(text)))}});
     const curM=await gh('photos/manifest.json',{allow404:true});
