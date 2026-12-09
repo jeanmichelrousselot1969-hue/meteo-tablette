@@ -303,7 +303,7 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid 
 
         <div class="dayview" id="dayview" hidden>
           <div class="detail-head"><b id="dayTitle"></b><button type="button" id="dayClose">Fermer ce jour</button></div>
-          <p class="hint" id="dayHelp">Chaque case correspond à un moment de la journée. Cliquez sur <b>+ Ajouter</b> dans la case voulue, ou glissez-y vos <b>photos ou vidéos</b> (vidéos sans son, 40 Mo maximum). S'il y a plusieurs photos dans une case, elles passent au hasard. Tout s'enregistre automatiquement.</p>
+          <p class="hint" id="dayHelp">Chaque case correspond à un moment de la journée. Cliquez sur <b>+ Ajouter</b> dans la case voulue, ou glissez-y vos <b>photos ou vidéos</b> (les vidéos jouent sans son ; si une vidéo n'est pas compatible ou est trop lourde, elle est convertie automatiquement). S'il y a plusieurs photos dans une case, elles passent au hasard. Tout s'enregistre automatiquement.</p>
           <div class="dropmsg" id="dropMsg" role="alert" hidden></div>
           <div id="slots"></div>
           <div class="thumbs" id="thumbs"></div>
@@ -789,22 +789,81 @@ function exifDate(buf){
   }catch(e){}
   return '';
 }
+/* ---------- Conversion des vidéos (ffmpeg dans le navigateur du PC) ---------- */
+const FF_CORE='https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.12.10/dist/umd/';
+const MAX_CONVERT_MB=500;
+// Petit « travailleur » maison qui fait tourner le moteur ffmpeg à l'écart, pour que la page reste fluide
+const FF_WORKER=`let core;
+self.onmessage=async e=>{const {id,cmd,a}=e.data;try{let r=true;
+ if(cmd==='load'){importScripts(a.coreURL);core=await self.createFFmpegCore({mainScriptUrlOrBlob:a.coreURL+'#'+btoa(JSON.stringify({wasmURL:a.wasmURL}))});
+   core.setProgress(d=>self.postMessage({prog:d}));core.setLogger(()=>{});}
+ else if(cmd==='write'){core.FS.writeFile(a.name,a.data)}
+ else if(cmd==='exec'){core.exec(...a.args);r=core.ret;core.reset()}
+ else if(cmd==='read'){const d=core.FS.readFile(a.name);self.postMessage({id,r:d},[d.buffer]);return}
+ else if(cmd==='del'){core.FS.unlink(a.name)}
+ self.postMessage({id,r})}catch(err){self.postMessage({id,err:String(err&&err.message||err)})}};`;
+let ffInst=null;
+async function blobURL(u,type){const r=await fetch(u);if(!r.ok)throw new Error('download');return URL.createObjectURL(new Blob([await r.arrayBuffer()],{type}))}
+async function getFFmpeg(say){
+  if(ffInst)return ffInst;
+  say("Téléchargement de l'outil de conversion (environ 30 Mo, une seule fois par visite)…");
+  const coreURL=await blobURL(FF_CORE+'ffmpeg-core.js','text/javascript'),wasmURL=await blobURL(FF_CORE+'ffmpeg-core.wasm','application/wasm');
+  const w=new Worker(URL.createObjectURL(new Blob([FF_WORKER],{type:'text/javascript'})));
+  let seq=0;const wait=new Map();let onProg=null;
+  w.onmessage=e=>{const m=e.data;if(m.prog){if(onProg)onProg(m.prog);return}const h=wait.get(m.id);if(!h)return;wait.delete(m.id);m.err?h.ko(new Error(m.err)):h.ok(m.r)};
+  w.onerror=e=>{for(const h of wait.values())h.ko(new Error('worker'));wait.clear()};
+  const call=(cmd,a,tr)=>new Promise((ok,ko)=>{const id=++seq;wait.set(id,{ok,ko});w.postMessage({id,cmd,a},tr||[])});
+  await call('load',{coreURL,wasmURL});
+  ffInst={writeFile:(name,data)=>call('write',{name,data},[data.buffer]),exec:args=>call('exec',{args}),readFile:name=>call('read',{name}),
+    deleteFile:name=>call('del',{name}),on:(_,f)=>{onProg=f},off:()=>{onProg=null}};
+  return ffInst;
+}
+// Vidéo HEVC (iPhone) : souvent illisible sur la tablette Fire, même si le PC sait la lire
+async function isHevc(f){
+  const look=async(a,b)=>{const u=new Uint8Array(await f.slice(a,b).arrayBuffer());for(let i=0;i<u.length-4;i++){if(u[i]===0x68&&((u[i+1]===0x76&&u[i+2]===0x63&&u[i+3]===0x31)||(u[i+1]===0x65&&u[i+2]===0x76&&u[i+3]===0x31)))return true}return false};
+  const N=4*1048576;return (await look(0,N))||(f.size>N&&await look(Math.max(N,f.size-N),f.size));
+}
+async function convertVideo(f,say){
+  const ff=await getFFmpeg(say);
+  const ext=((/\.\w+$/.exec(f.name)||['.mov'])[0]).toLowerCase(),inName='entree'+ext,outName='sortie.mp4';
+  say('Préparation de la conversion de « '+f.name+' »…');
+  await ff.writeFile(inName,new Uint8Array(await f.arrayBuffer()));
+  const onProg=e=>{const pc=Math.round(Math.max(0,Math.min(1,e.progress||0))*100);say('Conversion de « '+f.name+' » en MP4 : '+pc+' % — gardez cette fenêtre ouverte.')};
+  ff.on('progress',onProg);
+  let ret;
+  try{
+    // Côté le plus long ramené à 1280 px, sans son (les vidéos jouent sans son), H.264 lisible partout
+    ret=await ff.exec(['-i',inName,'-t','300','-an','-vf',"scale='if(gt(iw,ih),min(1280,iw),-2)':'if(gt(iw,ih),-2,min(1280,ih))'",
+      '-c:v','libx264','-preset','veryfast','-crf','27','-pix_fmt','yuv420p','-movflags','+faststart',outName]);
+  }finally{ff.off('progress',onProg)}
+  if(ret!==0){try{await ff.deleteFile(inName)}catch(e){}throw new Error('ffmpeg '+ret)}
+  const data=await ff.readFile(outName);
+  try{await ff.deleteFile(inName)}catch(e){}try{await ff.deleteFile(outName)}catch(e){}
+  if(!data||data.length<1000)throw new Error('vide');
+  return new File([data],f.name.replace(/\.\w+$/,'')+'.mp4',{type:'video/mp4'});
+}
 function videoPlayable(f){return new Promise(ok=>{
   const v=document.createElement('video'),u=URL.createObjectURL(f);let done=false;
   const end=r=>{if(done)return;done=true;clearTimeout(t);v.removeAttribute('src');v.load();URL.revokeObjectURL(u);ok(r)};
   const t=setTimeout(()=>end(false),10000);
   v.muted=true;v.preload='auto';v.onloadeddata=()=>end(v.videoWidth>0);v.onerror=()=>end(false);v.src=u;})}
 async function addFiles(files){
-  const bad=[];let n=0,nv=0;
+  const bad=[];let n=0,nv=0,conv=0;
   setStatus('Préparation…');
   for(const f of files){
     const slotParts=addSlot&&addSlot!=='all'?[addSlot]:[],from=view&&view.type==='day'?view.iso:'';
     if(/^video\//.test(f.type)||/\.(mp4|m4v|mov|webm)$/i.test(f.name)){
-      const mb=f.size/1048576;
-      if(mb>MAX_VIDEO_MB){bad.push(f.name+' : vidéo trop lourde ('+Math.round(mb)+' Mo, maximum '+MAX_VIDEO_MB+' Mo). Raccourcissez-la ou réduisez sa qualité.');continue}
+      let vf=f;const mb=f.size/1048576;
       setStatus('Vérification de la vidéo « '+f.name+' »…');
-      if(!(await videoPlayable(f))){bad.push(f.name+' : format de vidéo non lisible. Utilisez une vidéo MP4 (sur iPhone : Réglages → Appareil photo → Formats → « Le plus compatible »).');continue}
-      store.photos.push({kind:'video',vblob:f,local:URL.createObjectURL(f),mime:/^video\//.test(f.type)?f.type:'video/mp4',size:f.size,name:f.name,from,to:'',yearly:true,parts:slotParts,msg:'',fit:'auto',taken:''});n++;nv++;continue;
+      const hevc=await isHevc(f),tooBig=mb>MAX_VIDEO_MB,playable=!hevc&&!tooBig&&await videoPlayable(f);
+      if(!playable){
+        if(mb>MAX_CONVERT_MB){bad.push(f.name+' : vidéo beaucoup trop lourde ('+Math.round(mb)+' Mo). Raccourcissez-la d\'abord.');continue}
+        try{vf=await convertVideo(f,t=>setStatus(t))}
+        catch(e){bad.push(f.name+' : la conversion n\'a pas réussi'+(String(e&&e.message).match(/download|worker/)?' (outil de conversion introuvable : vérifiez Internet)':'')+'. Essayez une autre vidéo, ou une version MP4.');continue}
+        if(vf.size/1048576>MAX_VIDEO_MB){bad.push(f.name+' : même après conversion, la vidéo fait '+Math.round(vf.size/1048576)+' Mo (maximum '+MAX_VIDEO_MB+' Mo). Raccourcissez-la.');continue}
+        conv++;
+      }
+      store.photos.push({kind:'video',vblob:vf,local:URL.createObjectURL(vf),mime:/^video\//.test(vf.type)?vf.type:'video/mp4',size:vf.size,name:vf.name,from,to:'',yearly:true,parts:slotParts,msg:'',fit:'auto',taken:''});n++;nv++;continue;
     }
     if(!/^image\//.test(f.type)&&!/\.(jpe?g|png|webp|gif|bmp)$/i.test(f.name)){bad.push(f.name+' : ce n\'est ni une photo ni une vidéo.');continue}
     try{let taken='';try{taken=exifDate(await f.arrayBuffer())}catch(e){}
@@ -813,7 +872,7 @@ async function addFiles(files){
   }
   if(n)markDirty();
   drawThumbs();startShow();
-  if(n)setStatus(n+' élément(s) ajouté(s)'+(nv?' dont '+nv+' vidéo(s)':'')+', enregistrement automatique dans quelques secondes.');
+  if(n)setStatus(n+' élément(s) ajouté(s)'+(nv?' dont '+nv+' vidéo(s)':'')+(conv?' ('+conv+' convertie(s) en MP4)':'')+', enregistrement automatique dans quelques secondes.');
   if(bad.length)dropMsg('Pas ajouté — '+bad.join(' — '));
 }
 function dateText(p){
