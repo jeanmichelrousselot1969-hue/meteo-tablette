@@ -209,6 +209,8 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid 
 .card{background:var(--card);border:1px solid var(--line);border-radius:12px;overflow:hidden;display:flex;flex-direction:column}
 .card video{width:100%;aspect-ratio:3/2;object-fit:contain;background:#111;display:block}
 .card{position:relative}.vtag{position:absolute;top:6px;left:6px;background:#1971c2;color:#fff;font-size:12px;font-weight:700;border-radius:6px;padding:2px 7px}
+.card.pending img,.card.pending video{visibility:hidden}
+.card.pending::before{content:"Mise en ligne en cours… la photo apparaîtra d'ici une minute";position:absolute;left:0;right:0;top:0;aspect-ratio:3/2;display:flex;align-items:center;justify-content:center;text-align:center;padding:10px;font-size:13px;color:#cfd8e0;background:#1b2a36;z-index:1}
 .card img{width:100%;aspect-ratio:3/2;object-fit:contain;background:#111;display:block}
 .card .cf{padding:8px;display:flex;flex-direction:column;gap:6px}
 .card select,.card input[type=text]{width:100%;font:inherit;font-size:15px;min-height:40px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink);padding:0 8px}
@@ -649,7 +651,7 @@ async function showSlide(){
   const p=nextPhoto(list);lastShown=p;
   let src='';try{src=await srcFor(p)}catch(e){}
   if(tok!==slideTok)return;
-  if(!src){if(list.length>1)setTimeout(showSlide,1500);return}
+  if(!src){setTimeout(showSlide,list.length>1?1500:20000);return}
   const back=front==='imgA'?'imgB':'imgA',layer=$(back),fg=layer.querySelector('.fg'),bg=layer.querySelector('.bg'),vid=layer.querySelector('.vid');
   const reveal=()=>{layer.classList.add('on');const old=$(front);old.classList.remove('on');const ov=old.querySelector('.vid');setTimeout(()=>{if(!old.classList.contains('on')){ov.pause()}},1600);front=back;setBanner(p.msg)};
   if(isVid(p)){
@@ -661,7 +663,7 @@ async function showSlide(){
     vid.onended=()=>{if(tok!==slideTok)return;
       if(listFor(todayIso()).list.length>1){showSlide();restartTimer()}
       else{clearInterval(timer);timer=setInterval(()=>{vid.currentTime=0;vid.play().catch(()=>{})},store.speed*1000)}};
-    vid.onerror=()=>{if(tok!==slideTok)return;restartTimer();if(list.length>1)setTimeout(showSlide,1500)};
+    vid.onerror=()=>{if(tok!==slideTok)return;restartTimer();setTimeout(showSlide,list.length>1?1500:20000)};
     vid.src=src;vid.load();
     return;
   }
@@ -675,7 +677,7 @@ async function showSlide(){
     fg.style.animation='none';void fg.offsetWidth;fg.style.animation='';
     reveal();
   };
-  fg.onerror=()=>{if(list.length>1)setTimeout(showSlide,1500)};
+  fg.onerror=()=>{setTimeout(showSlide,list.length>1?1500:20000)};
   fg.src=src;
 }
 function stopVideos(){document.querySelectorAll('.layer .vid').forEach(v=>{try{v.pause()}catch(e){}})}
@@ -971,7 +973,21 @@ function drawSlots(){
           <div class="cb"><button type="button" data-rm2>Retirer</button><button type="button" data-more>Plus de réglages</button></div>
         </div></div>`}).join('')}</div></div>`;
   }).join('');
-  box.querySelectorAll('.card').forEach(el=>{const p=store.photos[+el.dataset.i];if(p)srcFor(p).then(u=>{if(!u)return;const m=el.querySelector('img,video');m.src=u;if(m.tagName==='VIDEO'){m.addEventListener('loadeddata',()=>{try{m.currentTime=Math.min(1,m.duration/3||0)}catch(e){}},{once:true})}}).catch(()=>{})});
+  box.querySelectorAll('.card').forEach(el=>loadCard(el,0));
+}
+// Aperçu d'une photo : si elle vient d'être mise en ligne, le site peut mettre une minute à l'avoir.
+// On affiche alors un message et on réessaie tout seul, au lieu d'une image cassée.
+function loadCard(el,tries){
+  const p=store.photos[+el.dataset.i];if(!p||!el.isConnected)return;
+  const m=el.querySelector('img,video');
+  const wait=()=>{el.classList.add('pending');if(tries<12)setTimeout(()=>loadCard(el,tries+1),15000)};
+  srcFor(p).then(u=>{
+    if(!u){wait();return}
+    const ok=()=>el.classList.remove('pending');
+    if(m.tagName==='VIDEO'){m.onloadeddata=()=>{ok();try{m.currentTime=Math.min(1,m.duration/3||0)}catch(e){}};m.onerror=wait}
+    else{m.onload=ok;m.onerror=()=>{m.removeAttribute('src');wait()}}
+    m.src=u;
+  }).catch(wait);
 }
 $('slots').addEventListener('click',e=>{
   const ad=e.target.closest('[data-add]');if(ad){addSlot=ad.dataset.add;$('fileIn').click();return}
